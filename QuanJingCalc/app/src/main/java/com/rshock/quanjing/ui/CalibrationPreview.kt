@@ -31,7 +31,7 @@ object CalibrationPreview {
             setBackgroundColor(0xE6000000.toInt())
         }
 
-        // 自定义 View 绘制截图 + 5 个框
+        // 自绘 View 绘制截图 + 5 个框
         val overlay = object : View(ctx) {
             val fillPaint = Paint().apply {
                 color = 0x44FF0000
@@ -132,7 +132,7 @@ object CalibrationPreview {
                     or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
                     or WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
             PixelFormat.TRANSLUCENT
-        ).apply { gravity = Gravity.TOP or Gravity.START }
+        ).apply { gravity = Gravity.TOP or Gravity.START }.ignoreSafeArea()
 
         try { wm.addView(root, lp) } catch (_: Exception) {}
     }

@@ -82,6 +82,7 @@ class MainActivity : ComponentActivity() {
 
         when {
             intent?.getBooleanExtra("open_settings", false) == true -> showSettings()
+            intent?.getBooleanExtra("open_battle_settings", false) == true -> showBattleSettings()
             intent?.getBooleanExtra("recalibrate_full", false) == true -> {
                 showHome()
                 android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({ showCalibrateFull() }, 300)
@@ -102,6 +103,19 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private fun showBattleSettings() {
+        setContent {
+            MaterialTheme {
+                Surface {
+                    com.rshock.quanjing.ui.BattleSettingsScreen(
+                        onBack = { showHome() },
+                        onOpenRecruit = { showSettings() }
+                    )
+                }
+            }
+        }
+    }
+
     private fun showSettings() {
         setContent {
             MaterialTheme {
@@ -112,7 +126,8 @@ class MainActivity : ComponentActivity() {
                         onImportJson = { importJson() },
                         onExportJson = { exportJson() },
                         onShowHistory = { showHistory() },
-                        onDone = { showHome() }
+                        onDone = { showHome() },
+                        onOpenBattle = { showBattleSettings() }
                     )
                 }
             }
@@ -145,73 +160,61 @@ class MainActivity : ComponentActivity() {
         if (cfg.isFullComplete) { FloatWindow.get(this).show(cfg); finish() } else { showCalibrateFull() }
     }
 
-    // ==================== 独立可拖动方向键面板 ====================
+    // ==================== 独立放大镜微调面板 ====================
     private fun createDpadPanel(
         ctx: Context, wm: WindowManager,
         onStep: (dx: Float, dy: Float) -> Unit,
-        onRelease: () -> Unit
+        onRelease: () -> Unit,
+        targetProvider: () -> Pair<Float, Float>? = { null },
+        beforeCapture: (() -> Unit)? = null,
+        afterCapture: (() -> Unit)? = null
     ): View {
         val dp = ctx.resources.displayMetrics.density
-        val size = (40 * dp).toInt()
-
-        val root = FrameLayout(ctx)
-        val bg = android.graphics.drawable.GradientDrawable().apply {
-            setColor(0x00000000)
-            setStroke((1.5f * dp).toInt(), 0x88FFFFFF.toInt())
-            cornerRadius = (50 * dp)
+        val panelSize = (160 * dp).toInt()
+        val metrics = android.util.DisplayMetrics()
+        @Suppress("DEPRECATION")
+        wm.defaultDisplay.getRealMetrics(metrics)
+        val gap = (18 * dp).toInt()
+        val margin = (12 * dp).toInt()
+        val follower = com.rshock.quanjing.ui.MagnifierFollower(
+            panelSize, metrics.widthPixels, metrics.heightPixels, gap, margin
+        )
+        val target = targetProvider()
+        val startX = target?.first ?: (metrics.widthPixels / 2f)
+        val startY = target?.second ?: (metrics.heightPixels / 2f)
+        follower.reset(startX)
+        val (panelX, panelY) = follower.update(startX, startY, 0f)
+        lateinit var view: com.rshock.quanjing.ui.MagnifierAdjustView
+        lateinit var panelLp: WindowManager.LayoutParams
+        val removeView = {
+            view.alpha = 0f
         }
-        root.background = bg
-
-        fun makeBtn(text: String, dx: Float, dy: Float): TextView {
-            return TextView(ctx).apply {
-                this.text = text; gravity = Gravity.CENTER
-                setTextColor(0xFFFFFFFF.toInt()); textSize = 18f
-                val lp = FrameLayout.LayoutParams(size, size).apply {
-                    when {
-                        dx < 0 -> { gravity = Gravity.START or Gravity.CENTER_VERTICAL; leftMargin = (10 * dp).toInt() }
-                        dx > 0 -> { gravity = Gravity.END or Gravity.CENTER_VERTICAL; rightMargin = (10 * dp).toInt() }
-                        dy < 0 -> { gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL; topMargin = (10 * dp).toInt() }
-                        dy > 0 -> { gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL; bottomMargin = (10 * dp).toInt() }
-                    }
-                }
-                layoutParams = lp
-
-                val runnable = object : Runnable {
-                    override fun run() {
-                        onStep(dx, dy)
-                        postDelayed(this, 50)
-                    }
-                }
-                setOnTouchListener { _, event ->
-                    when (event.action) {
-                        MotionEvent.ACTION_DOWN -> { onStep(dx, dy); postDelayed(runnable, 300); true }
-                        MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> { removeCallbacks(runnable); onRelease(); true }
-                        else -> false
-                    }
-                }
-            }
+        val addView = {
+            view.alpha = 1f
         }
-
-        root.addView(makeBtn("←", -1f, 0f))
-        root.addView(makeBtn("↑", 0f, -1f))
-        root.addView(makeBtn("↓", 0f, 1f))
-        root.addView(makeBtn("→", 1f, 0f))
-
-        // 中间可拖拽的球
-        val center = TextView(ctx).apply {
-            text = "移"; gravity = Gravity.CENTER
-            setTextColor(0xFFFFFFFF.toInt()); textSize = 14f
-            background = android.graphics.drawable.GradientDrawable().apply { setColor(0xAAFF4081.toInt()); shape = android.graphics.drawable.GradientDrawable.OVAL }
-            layoutParams = FrameLayout.LayoutParams((44 * dp).toInt(), (44 * dp).toInt()).apply { gravity = Gravity.CENTER }
-        }
-        root.addView(center)
-
-        val panelLp = WindowManager.LayoutParams(
-            (150 * dp).toInt(), (150 * dp).toInt(),
+        view = com.rshock.quanjing.ui.MagnifierAdjustView(
+            ctx, onStep, onRelease, targetProvider,
+            positionRequest = { tx, ty, dx ->
+                val (x, y) = follower.update(tx, ty, dx)
+                val lp = view.tag as? WindowManager.LayoutParams
+                if (lp != null && (lp.x != x || lp.y != y)) {
+                    lp.x = x; lp.y = y
+                    try { wm.updateViewLayout(view, lp) } catch (_: Exception) {}
+                }
+            },
+            beforeCapture = beforeCapture,
+            afterCapture = afterCapture,
+            removeFromWindow = removeView,
+            addToWindow = addView
+        )
+        panelLp = WindowManager.LayoutParams(
+            panelSize, panelSize,
             WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE, PixelFormat.TRANSLUCENT
         ).apply {
-            gravity = Gravity.CENTER; x = 0; y = 300
+            gravity = Gravity.TOP or Gravity.START
+            x = panelX
+            y = panelY
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
                 layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
             }
@@ -220,21 +223,10 @@ class MainActivity : ComponentActivity() {
                 setFitInsetsTypes(0)
             }
         }
-
-        center.setOnTouchListener(object : View.OnTouchListener {
-            var ix = 0; var iy = 0; var tx = 0f; var ty = 0f
-            override fun onTouch(v: View?, e: MotionEvent): Boolean {
-                when (e.action) {
-                    MotionEvent.ACTION_DOWN -> { ix = panelLp.x; iy = panelLp.y; tx = e.rawX; ty = e.rawY; true }
-                    MotionEvent.ACTION_MOVE -> { panelLp.x = ix + (e.rawX - tx).toInt(); panelLp.y = iy + (e.rawY - ty).toInt(); try { wm.updateViewLayout(root, panelLp) } catch (_: Exception) {}; true }
-                    else -> true
-                }
-                return true
-            }
-        })
-
-        try { wm.addView(root, panelLp) } catch (_: Exception) {}
-        return root
+        view.tag = panelLp
+        try { wm.addView(view, panelLp) } catch (_: Exception) {}
+        view.post { view.start() }
+        return view
     }
 
     // ==================== 第 1 套校准（招募条件 6 点） ====================
@@ -386,6 +378,7 @@ class MainActivity : ComponentActivity() {
             }
 
             override fun onTouchEvent(e: MotionEvent): Boolean {
+                val overlayView: View = this
                 when (e.action) {
                     MotionEvent.ACTION_DOWN -> {
                         var minDist = Float.MAX_VALUE; var hit = -1
@@ -398,10 +391,22 @@ class MainActivity : ComponentActivity() {
                             val prev = selectedIdx
                             if (prev in 0..5 && prev != hit) checkWhenMoved(prev)
                             selectedIdx = hit; draggingIdx = hit; cancelIdle()
+                            (dpadView as? com.rshock.quanjing.ui.MagnifierAdjustView)?.resetMove()
+                            (dpadView as? com.rshock.quanjing.ui.MagnifierAdjustView)?.refreshScreen()
+                            dpadView?.invalidate()
                             if (dpadView == null) {
                                 dpadView = createDpadPanel(context, wm,
                                     { dx, dy -> if (selectedIdx in 0..5) { cancelIdle(); points[selectedIdx].x += dx; points[selectedIdx].y += dy; invalidate() } },
-                                    { scheduleIdleCheck() })
+                                    { scheduleIdleCheck() },
+                                    { if (selectedIdx in 0..5) points[selectedIdx].x to points[selectedIdx].y else null },
+                                    {
+                                        overlayView.alpha = 0f
+                                        btnBar.alpha = 0f
+                                    },
+                                    {
+                                        overlayView.alpha = 1f
+                                        btnBar.alpha = 1f
+                                    })
                             }
                         } else if (points.size < 6) {
                             // 点新点：画面可能刚切换，即时截图查一次（仅此一次），并作废旧基准图
@@ -424,13 +429,12 @@ class MainActivity : ComponentActivity() {
                             if (selectedIdx in 0..5) checkWhenMoved(selectedIdx)
                             cancelIdle()
                             selectedIdx = -1
-                            try { wm.removeView(dpadView) } catch (_: Exception) {}
-                            dpadView = null; invalidate()
+                            run { val dv = dpadView; dpadView = null; try { if (dv != null) wm.removeView(dv) } catch (_: Exception) {} }; invalidate()
                         }
                         return true
                     }
                     MotionEvent.ACTION_MOVE -> {
-                        if (draggingIdx >= 0) { points[draggingIdx].x = e.x; points[draggingIdx].y = e.y; invalidate() }
+                        if (draggingIdx >= 0) { points[draggingIdx].x = e.x; points[draggingIdx].y = e.y; invalidate(); (dpadView as? com.rshock.quanjing.ui.MagnifierAdjustView)?.invalidate() }
                         return true
                     }
                     MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
@@ -478,14 +482,14 @@ class MainActivity : ComponentActivity() {
             cancelIdle(); clearBase()
             try { wm.removeView(overlay) } catch (_: Exception) {}
             try { wm.removeView(btnBar) } catch (_: Exception) {}
-            try { if (dpadView != null) wm.removeView(dpadView) } catch (_: Exception) {}
+            run { val dv = dpadView; dpadView = null; try { if (dv != null) wm.removeView(dv) } catch (_: Exception) {} }
             FloatWindow.get(this).rebuild(ConfigStore.load(this)); finish()
         }
 
         cancelBtn.setOnClickListener {
             points.clear(); confirmBtn.isEnabled = false; selectedIdx = -1
             cancelIdle(); clearBase(); lastCheckedKey.clear()
-            try { if (dpadView != null) wm.removeView(dpadView) } catch (_: Exception) {}
+            run { val dv = dpadView; dpadView = null; try { if (dv != null) wm.removeView(dv) } catch (_: Exception) {} }
             dpadView = null; overlay.invalidate()
         }
         resetBtn.setOnClickListener {
@@ -497,7 +501,7 @@ class MainActivity : ComponentActivity() {
             cancelIdle(); clearBase()
             try { wm.removeView(overlay) } catch (_: Exception) {}
             try { wm.removeView(btnBar) } catch (_: Exception) {}
-            try { if (dpadView != null) wm.removeView(dpadView) } catch (_: Exception) {}
+            run { val dv = dpadView; dpadView = null; try { if (dv != null) wm.removeView(dv) } catch (_: Exception) {} }
             FloatWindow.get(this).show(ConfigStore.load(this)); finish()
         }
 
@@ -539,8 +543,13 @@ class MainActivity : ComponentActivity() {
         if (oldAuto != null) {
             points.add(PointF(oldAuto.rank1X, oldAuto.rank1Y)); points.add(PointF(oldAuto.rank2X, oldAuto.rank2Y))
             points.add(PointF(oldAuto.rank3X, oldAuto.rank3Y)); points.add(PointF(oldAuto.rank4X, oldAuto.rank4Y))
-            points.add(PointF(oldAuto.confirmX, oldAuto.confirmY)); points.add(PointF(oldAuto.recruitX, oldAuto.recruitY))
-            points.add(PointF(oldAuto.skipX, oldAuto.skipY)); points.add(PointF(oldAuto.closeX, oldAuto.closeY))
+            if (oldAuto.hasStar2Points) {
+                points.add(PointF(oldAuto.stop1X, oldAuto.stop1Y)); points.add(PointF(oldAuto.stop2X, oldAuto.stop2Y))
+                points.add(PointF(oldAuto.stop3X, oldAuto.stop3Y)); points.add(PointF(oldAuto.stop4X, oldAuto.stop4Y))
+                points.add(PointF(oldAuto.stopConfirmX, oldAuto.stopConfirmY))
+                points.add(PointF(oldAuto.confirmX, oldAuto.confirmY)); points.add(PointF(oldAuto.recruitX, oldAuto.recruitY))
+                points.add(PointF(oldAuto.skipX, oldAuto.skipY)); points.add(PointF(oldAuto.closeX, oldAuto.closeY))
+            }
         }
         var selectedIdx = -1
         var dpadView: View? = null
@@ -551,17 +560,15 @@ class MainActivity : ComponentActivity() {
         var idleRun: Runnable? = null                                 // "一段时间不动"定时器
         var captureClean: ((((android.graphics.Bitmap?) -> Unit)) -> Unit)? = null  // 视图建好后赋值
 
-        fun pointNameOf(idx: Int): String = when (idx) {
-            0 -> "第1个点(紧急征召1)"; 1 -> "第2个点(紧急征召2)"; 2 -> "第3个点(榜单3)"; 3 -> "第4个点(榜单4)"
-            4 -> "第5个点(确定)"; 5 -> "第6个点(一键录取)"; 6 -> "第7个点(SKIP)"; 7 -> "第8个点(关闭)"
-            else -> "第${idx + 1}个点"
-        }
+        fun pointNameOf(idx: Int): String = "第${idx + 1}个点"
         fun targetOf(idx: Int): Int = when (idx) {
             in 0..3 -> 0xFF4F4747.toInt()
-            4 -> 0xFFA1C2FF.toInt()
-            5 -> 0xFFAFD0FF.toInt()
-            6 -> 0xFFFFFFFF.toInt()
-            7 -> 0xFFACCDFE.toInt()
+            in 4..7 -> ConfigStore.COLOR_STOP_RECRUIT
+            8 -> 0xFFA1C2FF.toInt()
+            9 -> 0xFFA1C2FF.toInt()
+            10 -> 0xFFAFD0FF.toInt()
+            11 -> 0xFFFFFFFF.toInt()
+            12 -> 0xFFACCDFE.toInt()
             else -> 0
         }
         fun posKey(x: Float, y: Float): Long = (x.toInt().toLong() shl 20) or (y.toInt().toLong() and 0xFFFFFL)
@@ -594,7 +601,7 @@ class MainActivity : ComponentActivity() {
         }
 
         fun checkWhenMoved(idx: Int) {
-            if (idx !in 0..7 || idx >= points.size) return
+            if (idx !in 0..12 || idx >= points.size) return
             val x = points[idx].x; val y = points[idx].y
             val k = posKey(x, y)
             if (lastCheckedKey[idx] == k) return
@@ -605,7 +612,7 @@ class MainActivity : ComponentActivity() {
         fun scheduleIdleCheck() {
             cancelIdle()
             val idx = selectedIdx
-            if (idx !in 0..7 || idx >= points.size) return
+            if (idx !in 0..12 || idx >= points.size) return
             val r = Runnable { idleRun = null; checkWhenMoved(idx) }
             idleRun = r
             uiHandler.postDelayed(r, 300L)
@@ -614,7 +621,7 @@ class MainActivity : ComponentActivity() {
         fun clearBase() { baseBmp?.recycle(); baseBmp = null }
 
         val btnBg = android.graphics.drawable.GradientDrawable().apply { setColor(0x88000000.toInt()); setStroke(2, 0x88FFFFFF.toInt()); cornerRadius = 30f }
-        val confirmBtn = Button(this).apply { text = "确定"; isEnabled = points.size >= 8; layoutParams = LinearLayout.LayoutParams(90.dpToPx(), 50.dpToPx()); setTextColor(0xFFFFFFFF.toInt()); background = btnBg; stateListAnimator = null }
+        val confirmBtn = Button(this).apply { text = "确定"; isEnabled = points.size >= 13; layoutParams = LinearLayout.LayoutParams(90.dpToPx(), 50.dpToPx()); setTextColor(0xFFFFFFFF.toInt()); background = btnBg; stateListAnimator = null }
         val cancelBtn = Button(this).apply { text = "重来"; layoutParams = LinearLayout.LayoutParams(90.dpToPx(), 50.dpToPx()).apply { topMargin = 15 }; setTextColor(0xFFFFFFFF.toInt()); background = btnBg; stateListAnimator = null }
         val resetBtn = Button(this).apply { text = "默认"; layoutParams = LinearLayout.LayoutParams(90.dpToPx(), 50.dpToPx()).apply { topMargin = 15 }; setTextColor(0xFFFFFFFF.toInt()); background = btnBg; stateListAnimator = null }
         val exitBtn = Button(this).apply { text = "退出"; layoutParams = LinearLayout.LayoutParams(90.dpToPx(), 50.dpToPx()).apply { topMargin = 15 }; setTextColor(0xFFFFFFFF.toInt()); background = btnBg; stateListAnimator = null }
@@ -635,19 +642,36 @@ class MainActivity : ComponentActivity() {
                 super.onDraw(canvas)
                 textPaint.textSize = width * 0.05f
                 val title = if (isPassThrough) "已暂停拦截：切好后点【穿透:关】继续"
-                else if (points.size < 8) "点 ${points.size + 1}/8：${when (points.size) { 0 -> "第一个紧急征召(黑色)"; 1 -> "第二个紧急征召旁(黑色)(自动生成3、4)"; 2 -> "榜单3(自动生成)"; 3 -> "榜单4(自动生成)"; 4 -> "确定(蓝色)"; 5 -> "一键录取(蓝色)"; 6 -> "SKIP(白色)"; 7 -> "关闭(蓝色)"; else -> "" }}"
-                else "微调后自动检测"
+                else when {
+                    points.size < 4 -> "点 ${points.size + 1}/13：${when (points.size) { 0 -> "第一个紧急征召(黑色)"; 1 -> "第二个紧急征召旁(黑色)(自动生成3、4)"; 2 -> "榜单3(自动生成)"; 3 -> "榜单4(自动生成)"; else -> "" }}"
+                    points.size == 4 -> "点第5个：停止招募1(灰蓝)"
+                    points.size == 5 -> "点第6个：停止招募2(灰蓝)(自动生成7、8)"
+                    points.size == 6 || points.size == 7 -> "停止招募3、4自动生成，可点前面的点微调"
+                    points.size == 8 -> "点第9个：停止后确定(蓝色)"
+                    points.size == 9 -> "点第10个：确定(蓝色)"
+                    points.size == 10 -> "点第11个：一键录取(蓝色)"
+                    points.size == 11 -> "点第12个：SKIP(白色)"
+                    points.size == 12 -> "点第13个：关闭(蓝色)"
+                    else -> "微调后自动检测"
+                }
                 canvas.drawText(title, width * 0.03f, height * 0.08f * 0.65f, textPaint)
 
                 points.forEachIndexed { i, p ->
                     if (i == selectedIdx) canvas.drawCircle(p.x, p.y, dp2px(18f), Paint().apply { color = 0xFFFFFF00.toInt(); style = Paint.Style.STROKE; strokeWidth = dp2px(4f); isAntiAlias = true })
-                    val paint = if (i in 2..3) Paint().apply { color = 0x88FFA500.toInt(); style = Paint.Style.FILL; isAntiAlias = true } else dotPaint
+                    val paint = when {
+                        i in 2..3 || i in 6..7 -> Paint().apply { color = 0x88FFA500.toInt(); style = Paint.Style.FILL; isAntiAlias = true }
+                        i in 4..7 -> Paint().apply { color = 0x88494870.toInt(); style = Paint.Style.FILL; isAntiAlias = true }
+                        i == 8 || i == 9 -> Paint().apply { color = 0x88A1C2FF.toInt(); style = Paint.Style.FILL; isAntiAlias = true }
+                        else -> dotPaint
+                    }
                     canvas.drawCircle(p.x, p.y, dp2px(12f), paint); canvas.drawCircle(p.x, p.y, dp2px(12f), dotStroke)
-                    canvas.drawText("${i + 1}", p.x - dp2px(8f), p.y + dp2px(6f), Paint().apply { color = Color.WHITE; textSize = dp2px(16f); isAntiAlias = true })
+                    val label = "${i + 1}"
+                    canvas.drawText(label, p.x - dp2px(8f), p.y + dp2px(6f), Paint().apply { color = Color.WHITE; textSize = dp2px(16f); isAntiAlias = true })
                 }
             }
 
             override fun onTouchEvent(e: MotionEvent): Boolean {
+                val overlayView: View = this
                 if (isPassThrough) return false
                 when (e.action) {
                     MotionEvent.ACTION_DOWN -> {
@@ -660,19 +684,61 @@ class MainActivity : ComponentActivity() {
                         if (hit >= 0) {
                             // 触发点 1：切换点 —— 先检测刚才选中的点
                             val prev = selectedIdx
-                            if (prev in 0..7 && prev != hit) checkWhenMoved(prev)
+                            if (prev in 0..12 && prev != hit) checkWhenMoved(prev)
                             selectedIdx = hit; cancelIdle()
+                            (dpadView as? com.rshock.quanjing.ui.MagnifierAdjustView)?.resetMove()
+                            (dpadView as? com.rshock.quanjing.ui.MagnifierAdjustView)?.refreshScreen()
+                            dpadView?.invalidate()
                             if (dpadView == null) {
                                 dpadView = createDpadPanel(context, wm,
-                                    { dx, dy -> if (selectedIdx in 0..7) { cancelIdle(); points[selectedIdx].x += dx; points[selectedIdx].y += dy; if (selectedIdx in 0..1 && points.size >= 4) { val dY = points[1].y - points[0].y; points[2].x = points[0].x; points[2].y = points[1].y + dY; points[3].x = points[0].x; points[3].y = points[1].y + dY * 2 }; invalidate() } },
-                                    { scheduleIdleCheck() })
+                                    { dx, dy ->
+                                        if (selectedIdx in 0..12) {
+                                            cancelIdle(); points[selectedIdx].x += dx; points[selectedIdx].y += dy
+                                            if (selectedIdx in 0..1 && points.size >= 4) {
+                                                val dY = points[1].y - points[0].y
+                                                points[2].x = points[0].x; points[2].y = points[1].y + dY
+                                                points[3].x = points[0].x; points[3].y = points[1].y + dY * 2
+                                            }
+                                            if (selectedIdx in 4..5 && points.size >= 8) {
+                                                val dY = points[5].y - points[4].y
+                                                points[6].x = points[4].x; points[6].y = points[5].y + dY
+                                                points[7].x = points[4].x; points[7].y = points[5].y + dY * 2
+                                            }
+                                            invalidate()
+                                        }
+                                    },
+                                    { scheduleIdleCheck() },
+                                    { if (selectedIdx in 0..12) points[selectedIdx].x to points[selectedIdx].y else null },
+                                    {
+                                        overlayView.alpha = 0f
+                                        btnBar.alpha = 0f
+                                        toggleBtn.alpha = 0f
+                                    },
+                                    {
+                                        overlayView.alpha = 1f
+                                        btnBar.alpha = 1f
+                                        toggleBtn.alpha = 1f
+                                    })
                             }
-                            if (hit != 2 && hit != 3) draggingIdx = hit else Toast.makeText(context, "榜单3、4自动计算，可微调1、2", Toast.LENGTH_SHORT).show()
-                        } else if (points.size < 8) {
+                            if (hit in 2..3 || hit in 6..7) {
+                                Toast.makeText(context, "第3、4点和停止招募3、4自动计算，可微调前面的点", Toast.LENGTH_SHORT).show()
+                            } else {
+                                draggingIdx = hit
+                            }
+                        } else if (points.size < 13) {
                             // 点新点：画面可能刚切换，即时截图查一次（仅此一次），并作废旧基准图
                             val bmp = com.rshock.quanjing.auto.ScreenCaptureService.instance?.capture()
                             val clickColor = if (bmp != null) bmp.getPixel(e.x.toInt().coerceIn(0, bmp.width - 1), e.y.toInt().coerceIn(0, bmp.height - 1)) else 0
-                            val checkTarget = when (points.size) { in 0..3 -> 0xFF4F4747.toInt(); 4 -> 0xFFA1C2FF.toInt(); 5 -> 0xFFAFD0FF.toInt(); 6 -> 0xFFFFFFFF.toInt(); 7 -> 0xFFACCDFE.toInt(); else -> 0 }
+                            val checkTarget = when (points.size) {
+                                in 0..3 -> 0xFF4F4747.toInt()
+                                in 4..7 -> ConfigStore.COLOR_STOP_RECRUIT
+                                8 -> 0xFFA1C2FF.toInt()
+                                9 -> 0xFFA1C2FF.toInt()
+                                10 -> 0xFFAFD0FF.toInt()
+                                11 -> 0xFFFFFFFF.toInt()
+                                12 -> 0xFFACCDFE.toInt()
+                                else -> 0
+                            }
                             if (checkTarget != 0 && !isColorMatch(clickColor, checkTarget)) { Toast.makeText(context, "颜色不对，请重试", Toast.LENGTH_SHORT).show(); return true }
                             points.add(PointF(e.x, e.y))
                             if (points.size == 2) {
@@ -680,15 +746,25 @@ class MainActivity : ComponentActivity() {
                                 if (p4y > screenH) { Toast.makeText(context, "间距过大，超出屏幕", Toast.LENGTH_LONG).show(); points.removeAt(1) }
                                 else { points.add(PointF(p1.x, p3y)); points.add(PointF(p1.x, p4y)); Toast.makeText(context, "已自动生成榜单3、4", Toast.LENGTH_SHORT).show() }
                             }
-                            if (points.size == 8) confirmBtn.isEnabled = true
+                            if (points.size == 6) {
+                                val p1 = points[4]; val p2 = points[5]; val dy = p2.y - p1.y
+                                val p3y = p2.y + dy; val p4y = p2.y + dy * 2
+                                if (p4y > screenH || p3y < 0) {
+                                    Toast.makeText(context, "停止招募点间距过大，请重新点第6个", Toast.LENGTH_LONG).show()
+                                    points.removeAt(5)
+                                } else {
+                                    points.add(PointF(p1.x, p3y)); points.add(PointF(p1.x, p4y))
+                                    Toast.makeText(context, "已自动生成停止招募3、4", Toast.LENGTH_SHORT).show()
+                                }
+                            }
+                            confirmBtn.isEnabled = points.size >= 13
                             clearBase(); lastCheckedKey.clear(); invalidate()
                         } else {
                             // 触发点 2：点空白取消选中（隐藏方向键）—— 检测当前点
-                            if (selectedIdx in 0..7) checkWhenMoved(selectedIdx)
+                            if (selectedIdx in 0..12) checkWhenMoved(selectedIdx)
                             cancelIdle()
                             selectedIdx = -1
-                            try { wm.removeView(dpadView) } catch (_: Exception) {}
-                            dpadView = null; invalidate()
+                            run { val dv = dpadView; dpadView = null; try { if (dv != null) wm.removeView(dv) } catch (_: Exception) {} }; invalidate()
                         }
                         return true
                     }
@@ -696,7 +772,9 @@ class MainActivity : ComponentActivity() {
                         if (draggingIdx >= 0) {
                             points[draggingIdx].x = e.x; points[draggingIdx].y = e.y
                             if ((draggingIdx == 0 || draggingIdx == 1) && points.size >= 4) { val p1 = points[0]; val p2 = points[1]; val dy = p2.y - p1.y; points[2].x = p1.x; points[2].y = p2.y + dy; points[3].x = p1.x; points[3].y = p2.y + dy * 2 }
+                            if ((draggingIdx == 4 || draggingIdx == 5) && points.size >= 8) { val p1 = points[4]; val p2 = points[5]; val dy = p2.y - p1.y; points[6].x = p1.x; points[6].y = p2.y + dy; points[7].x = p1.x; points[7].y = p2.y + dy * 2 }
                             invalidate()
+                            (dpadView as? com.rshock.quanjing.ui.MagnifierAdjustView)?.invalidate()
                         }
                         return true
                     }
@@ -730,44 +808,69 @@ class MainActivity : ComponentActivity() {
         }
 
         confirmBtn.setOnClickListener {
-            if (points.size < 8) return@setOnClickListener
+            if (points.size < 13) return@setOnClickListener
 
-            android.util.Log.d("QJ_Default", "=== 8点校准日志 ($screenW x $screenH) ===")
+            android.util.Log.d("QJ_Default", "=== 自动点位校准日志 ($screenW x $screenH) ===")
             android.util.Log.d("QJ_Default", "榜单1: ${points[0].x}f, ${points[0].y}f")
             android.util.Log.d("QJ_Default", "榜单2: ${points[1].x}f, ${points[1].y}f")
             android.util.Log.d("QJ_Default", "榜单3: ${points[2].x}f, ${points[2].y}f")
             android.util.Log.d("QJ_Default", "榜单4: ${points[3].x}f, ${points[3].y}f")
-            android.util.Log.d("QJ_Default", "确定: ${points[4].x}f, ${points[4].y}f")
-            android.util.Log.d("QJ_Default", "录取: ${points[5].x}f, ${points[5].y}f")
-            android.util.Log.d("QJ_Default", "SKIP: ${points[6].x}f, ${points[6].y}f")
-            android.util.Log.d("QJ_Default", "关闭: ${points[7].x}f, ${points[7].y}f")
+            android.util.Log.d("QJ_Default", "停止招募1: ${points[4].x}f, ${points[4].y}f")
+            android.util.Log.d("QJ_Default", "停止招募2: ${points[5].x}f, ${points[5].y}f")
+            android.util.Log.d("QJ_Default", "停止招募3: ${points[6].x}f, ${points[6].y}f")
+            android.util.Log.d("QJ_Default", "停止招募4: ${points[7].x}f, ${points[7].y}f")
+            android.util.Log.d("QJ_Default", "停止后确定: ${points[8].x}f, ${points[8].y}f")
+            android.util.Log.d("QJ_Default", "确定: ${points[9].x}f, ${points[9].y}f")
+            android.util.Log.d("QJ_Default", "录取: ${points[10].x}f, ${points[10].y}f")
+            android.util.Log.d("QJ_Default", "SKIP: ${points[11].x}f, ${points[11].y}f")
+            android.util.Log.d("QJ_Default", "关闭: ${points[12].x}f, ${points[12].y}f")
 
-            ConfigStore.saveAuto(this, points[0].x, points[0].y, points[1].x, points[1].y, points[2].x, points[2].y, points[3].x, points[3].y, points[4].x, points[4].y, points[5].x, points[5].y, points[6].x, points[6].y, points[7].x, points[7].y)
+            ConfigStore.saveAuto(
+                this,
+                points[0].x, points[0].y, points[1].x, points[1].y,
+                points[2].x, points[2].y, points[3].x, points[3].y,
+                points[9].x, points[9].y, points[10].x, points[10].y,
+                points[11].x, points[11].y, points[12].x, points[12].y,
+                points[4].x, points[4].y, points[5].x, points[5].y,
+                points[6].x, points[6].y, points[7].x, points[7].y,
+                points[8].x, points[8].y
+            )
             cancelIdle(); clearBase()
             try { wm.removeView(overlay) } catch (_: Exception) {}
             try { wm.removeView(btnBar) } catch (_: Exception) {}
             try { wm.removeView(toggleBtn) } catch (_: Exception) {}
-            try { if (dpadView != null) wm.removeView(dpadView) } catch (_: Exception) {}
+            run { val dv = dpadView; dpadView = null; try { if (dv != null) wm.removeView(dv) } catch (_: Exception) {} }
             FloatWindow.get(this).rebuild(ConfigStore.load(this)); finish()
         }
 
         cancelBtn.setOnClickListener {
             points.clear(); confirmBtn.isEnabled = false; selectedIdx = -1
             cancelIdle(); clearBase(); lastCheckedKey.clear()
-            try { if (dpadView != null) wm.removeView(dpadView) } catch (_: Exception) {}
+            run { val dv = dpadView; dpadView = null; try { if (dv != null) wm.removeView(dv) } catch (_: Exception) {} }
             dpadView = null; overlay.invalidate()
         }
         resetBtn.setOnClickListener {
             val defAuto = ConfigStore.getDefaultAuto(screenW.toFloat(), screenH.toFloat())
-            points.clear(); points.add(PointF(defAuto.rank1X, defAuto.rank1Y)); points.add(PointF(defAuto.rank2X, defAuto.rank2Y)); points.add(PointF(defAuto.rank3X, defAuto.rank3Y)); points.add(PointF(defAuto.rank4X, defAuto.rank4Y)); points.add(PointF(defAuto.confirmX, defAuto.confirmY)); points.add(PointF(defAuto.recruitX, defAuto.recruitY)); points.add(PointF(defAuto.skipX, defAuto.skipY)); points.add(PointF(defAuto.closeX, defAuto.closeY))
-            confirmBtn.isEnabled = true; clearBase(); lastCheckedKey.clear(); overlay.invalidate(); Toast.makeText(this, "已恢复默认坐标", Toast.LENGTH_SHORT).show()
+            points.clear()
+            points.add(PointF(defAuto.rank1X, defAuto.rank1Y)); points.add(PointF(defAuto.rank2X, defAuto.rank2Y))
+            points.add(PointF(defAuto.rank3X, defAuto.rank3Y)); points.add(PointF(defAuto.rank4X, defAuto.rank4Y))
+            if (defAuto.hasStar2Points) {
+                points.add(PointF(defAuto.stop1X, defAuto.stop1Y)); points.add(PointF(defAuto.stop2X, defAuto.stop2Y))
+                points.add(PointF(defAuto.stop3X, defAuto.stop3Y)); points.add(PointF(defAuto.stop4X, defAuto.stop4Y))
+                points.add(PointF(defAuto.stopConfirmX, defAuto.stopConfirmY))
+                points.add(PointF(defAuto.confirmX, defAuto.confirmY)); points.add(PointF(defAuto.recruitX, defAuto.recruitY))
+                points.add(PointF(defAuto.skipX, defAuto.skipY)); points.add(PointF(defAuto.closeX, defAuto.closeY))
+            }
+            confirmBtn.isEnabled = points.size >= 13
+            clearBase(); lastCheckedKey.clear(); overlay.invalidate()
+            Toast.makeText(this, "已恢复默认坐标", Toast.LENGTH_SHORT).show()
         }
         exitBtn.setOnClickListener {
             cancelIdle(); clearBase()
             try { wm.removeView(overlay) } catch (_: Exception) {}
             try { wm.removeView(btnBar) } catch (_: Exception) {}
             try { wm.removeView(toggleBtn) } catch (_: Exception) {}
-            try { if (dpadView != null) wm.removeView(dpadView) } catch (_: Exception) {}
+            run { val dv = dpadView; dpadView = null; try { if (dv != null) wm.removeView(dv) } catch (_: Exception) {} }
             FloatWindow.get(this).show(ConfigStore.load(this)); finish()
         }
 

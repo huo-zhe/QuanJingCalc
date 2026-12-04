@@ -23,6 +23,7 @@ object SettingsStore {
     private val KEY_BALL_SHAPE = stringPreferencesKey("ball_shape")
     private val KEY_DELAY_START = intPreferencesKey("delay_start")
     private val KEY_DELAY_TAG = intPreferencesKey("delay_tag")
+    private val KEY_STAR2_FAST = booleanPreferencesKey("star2_fast_mode")
 
     const val DEFAULT_MODE = "ball"
     const val DEFAULT_ZOOM = 2.0f
@@ -31,7 +32,7 @@ object SettingsStore {
     const val DEFAULT_BALL_ALPHA = 0.8f
     const val DEFAULT_BALL_SIZE = 56
     const val DEFAULT_BALL_SHAPE = "circle"
-    const val DEFAULT_DELAY_TAG = 100
+    const val DEFAULT_DELAY_TAG = 150
     const val DEFAULT_DELAY_START = 50
 
     private var appCtx: Context? = null
@@ -56,6 +57,10 @@ object SettingsStore {
     var delayStart: Int = DEFAULT_DELAY_START
         set(v) { field = v; saveInt("delay_start", v) }
 
+    /** 2星快速模式：非必出2星时跳过时间，招募后点停止招募 */
+    var star2FastMode: Boolean = false
+        set(v) { field = v; saveBool("star2_fast_mode", v) }
+
     fun init(ctx: Context) {
         appCtx = ctx.applicationContext
         runBlocking {
@@ -71,6 +76,7 @@ object SettingsStore {
             // ★ 读取新加的延迟
             delayTag = p[KEY_DELAY_TAG] ?: DEFAULT_DELAY_TAG
             delayStart = p[KEY_DELAY_START] ?: DEFAULT_DELAY_START
+            star2FastMode = p[KEY_STAR2_FAST] ?: false
         }
     }
 

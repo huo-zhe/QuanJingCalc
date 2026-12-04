@@ -28,6 +28,8 @@ object AutoRunner {
         ) : Report2()
     }
 
+    enum class InnerOutcome { NORMAL, FAST_RECRUITED, NO_MATCH }
+
     suspend fun analyze(roiSet: ConfigStore.RoiSet): Report2 {
         val cap = ScreenCaptureService.instance ?: return Report2.Failed("截屏服务未启动")
         val bmp = cap.capture() ?: return Report2.Failed("截屏失败")
@@ -88,22 +90,47 @@ object AutoRunner {
         val auto = roiSet.auto ?: return
         val clicker = ClickAccessibilityService.instance ?: return
         val colorCfg = ConfigStore.buildColorCfg(full, auto)
+        val star2Fast = SettingsStore.star2FastMode
         val BLUE = 0xFF2EBAF8.toInt() // 已完成/选中的蓝条色
         val START_COLOR = 0xFFA1C2FF.toInt() // 开始招募的颜色
+
+        if (star2Fast && !auto.hasStar2Points) {
+            onProgress("2星快速模式未校准停止招募五点")
+            return
+        }
 
         onProgress("准备启动…")
         delay(500)
 
-        while (!shouldStop()) {
+        outer@ while (!shouldStop()) {
             // ============ 1. 预检：是否已处于招募条件界面？ ============
             val (startX, startY) = full.startPoint()
             val startRect = Rect(startX.toInt() - 50, startY.toInt() - 50, startX.toInt() + 50, startY.toInt() + 50)
 
             val inRecruitUI = StateDetector.hasColorInRect(startRect, START_COLOR, threshold = 60, ratio = 0.05f)
+            val ranks = listOf(auto.rank1(), auto.rank2(), auto.rank3(), auto.rank4())
 
             if (inRecruitUI) {
                 try {
-                    runInnerLoop(roiSet, onProgress, shouldStop, onLeaderFound)
+                    val outcome = runInnerLoop(roiSet, onProgress, shouldStop, onLeaderFound, star2Fast)
+                    if (outcome == InnerOutcome.FAST_RECRUITED) {
+                        // 先等回到外层榜单，再按颜色确定当前是第几个榜单并停止
+                        waitStartGone(startRect, shouldStop)
+                        val idx = findActiveStopIndex(auto, shouldStop)
+                        if (idx >= 0 && clickStopAt(auto, idx, shouldStop)) {
+                            waitStopGone(auto, idx, shouldStop)
+                            if (!clickStopConfirm(auto, shouldStop)) {
+                                onProgress("停止后未找到确定按钮")
+                            }
+                            waitRankEmpty(ranks[idx], auto, idx, shouldStop)
+                            delay(250)
+                            onProgress("重新进入第${idx + 1}个榜单")
+                            enterRank(ranks[idx], startRect, shouldStop)
+                        } else {
+                            onProgress("未找到停止招募按钮，等待外层刷新")
+                        }
+                        continue@outer
+                    }
                     var missCount = 0
                     while (!shouldStop() && missCount < 3) {
                         val stillThere = StateDetector.hasColorInRect(startRect, START_COLOR, 60, 0.05f)
@@ -121,7 +148,6 @@ object AutoRunner {
             }
 
             // ============ 2. 智能外循环：点谁就检测谁 ============
-            val ranks = listOf(auto.rank1(), auto.rank2(), auto.rank3(), auto.rank4())
             for ((idx, rank) in ranks.withIndex()) {
                 if (shouldStop()) return
 
@@ -137,6 +163,55 @@ object AutoRunner {
                     continue
                 } else if (isRecruited) {
                     continue
+                } else if (star2Fast) {
+                    var attempts = 0
+                    while (!shouldStop()) {
+                        attempts++
+                        if (attempts > 1) onProgress("重新进入第${idx + 1}个榜单")
+                        if (!enterRank(rank, startRect, shouldStop)) break
+
+                        val outcome = try {
+                            runInnerLoop(roiSet, onProgress, shouldStop, onLeaderFound, star2Fast)
+                        } catch (e: LeaderFoundException) {
+                            onProgress("遇领袖，终止全自动")
+                            return
+                        }
+
+                        if (outcome == InnerOutcome.FAST_RECRUITED) {
+                            // 必须先等回到外层，再按当前榜单的停止点取消
+                            if (!waitStartGone(startRect, shouldStop)) {
+                                onProgress("等待回到外层超时")
+                                break
+                            }
+                            val stopIdx = idx
+                            if (!clickStopAt(auto, stopIdx, shouldStop)) {
+                                onProgress("第${idx + 1}个榜单未找到停止招募")
+                                break
+                            }
+                            waitStopGone(auto, stopIdx, shouldStop)
+                            delay(200)
+                            if (!clickStopConfirm(auto, shouldStop)) {
+                                onProgress("停止后未找到确定按钮")
+                                break
+                            }
+                            if (!waitRankEmpty(rank, auto, stopIdx, shouldStop)) {
+                                onProgress("等待第${idx + 1}个榜单变空超时")
+                                break
+                            }
+                            delay(250)
+                            // 停止后这个榜单变空，循环重新进入同一个榜单
+                        } else if (outcome == InnerOutcome.NORMAL) {
+                            var missCount = 0
+                            while (!shouldStop() && missCount < 3) {
+                                val stillThere = StateDetector.hasColorInRect(startRect, START_COLOR, 60, 0.05f)
+                                if (stillThere) missCount = 0 else missCount++
+                                delay(150)
+                            }
+                            break
+                        } else {
+                            break
+                        }
+                    }
                 } else {
                     clicker.tap(rank.first, rank.second)
                     // 等进入内循环界面（检测开始招募按钮出现）
@@ -148,7 +223,7 @@ object AutoRunner {
                     if (shouldStop()) return
 
                     try {
-                        runInnerLoop(roiSet, onProgress, shouldStop, onLeaderFound)
+                        runInnerLoop(roiSet, onProgress, shouldStop, onLeaderFound, star2Fast)
 
                         // 退出内循环界面（连续 3 次未命中开始招募）
                         var missCount = 0
@@ -245,19 +320,161 @@ object AutoRunner {
     }
 
     // ================= 内循环 (极速重试) =================
+    private fun stopRect(auto: ConfigStore.RoiAuto, index: Int): Rect? {
+        val (x, y) = auto.stopPoint(index) ?: return null
+        if (x <= 0f || y <= 0f) return null
+        return Rect(x.toInt() - 45, y.toInt() - 45, x.toInt() + 45, y.toInt() + 45)
+    }
+
+    private suspend fun stopColorHere(auto: ConfigStore.RoiAuto, index: Int): Boolean {
+        val r = stopRect(auto, index) ?: return false
+        return StateDetector.hasColorInRect(r, ConfigStore.COLOR_STOP_RECRUIT, 60, 0.03f)
+    }
+
+    /** 回到外层后，等停止招募按钮出现，确定是第几个榜单 */
+    private suspend fun findActiveStopIndex(
+        auto: ConfigStore.RoiAuto,
+        shouldStop: () -> Boolean,
+        timeoutMs: Long = 6000
+    ): Int {
+        val start = System.currentTimeMillis()
+        while (!shouldStop() && System.currentTimeMillis() - start < timeoutMs) {
+            for (i in 0..3) if (stopColorHere(auto, i)) return i
+            delay(150)
+        }
+        return -1
+    }
+
+    private suspend fun waitStartGone(
+        startRect: Rect,
+        shouldStop: () -> Boolean,
+        timeoutMs: Long = 10000
+    ): Boolean {
+        val start = System.currentTimeMillis()
+        var missCount = 0
+        while (!shouldStop() && System.currentTimeMillis() - start < timeoutMs) {
+            val stillThere = StateDetector.hasColorInRect(startRect, 0xFFA1C2FF.toInt(), 60, 0.05f)
+            if (stillThere) {
+                missCount = 0
+            } else {
+                missCount++
+                // 和原流程一致：连续 3 次检测不到开始招募才算回到外层
+                if (missCount >= 3) return true
+            }
+            delay(150)
+        }
+        return false
+    }
+
+    private suspend fun clickStopAt(
+        auto: ConfigStore.RoiAuto,
+        index: Int,
+        shouldStop: () -> Boolean
+    ): Boolean {
+        val (x, y) = auto.stopPoint(index) ?: return false
+        if (x <= 0f || y <= 0f) return false
+        val start = System.currentTimeMillis()
+        while (!shouldStop() && System.currentTimeMillis() - start < 6000) {
+            if (stopColorHere(auto, index)) {
+                ClickAccessibilityService.instance?.tap(x, y)
+                return true
+            }
+            delay(150)
+        }
+        return false
+    }
+
+    private suspend fun waitStopGone(
+        auto: ConfigStore.RoiAuto,
+        index: Int,
+        shouldStop: () -> Boolean
+    ) {
+        val start = System.currentTimeMillis()
+        while (!shouldStop() && System.currentTimeMillis() - start < 3000) {
+            if (!stopColorHere(auto, index)) break
+            delay(100)
+        }
+    }
+
+    private suspend fun stopConfirmColorHere(auto: ConfigStore.RoiAuto): Boolean {
+        val (x, y) = auto.stopConfirm()
+        if (x <= 0f || y <= 0f) return false
+        val r = Rect(x.toInt() - 45, y.toInt() - 45, x.toInt() + 45, y.toInt() + 45)
+        return StateDetector.hasColorInRect(r, ConfigStore.COLOR_CONFIRM, 60, 0.03f)
+    }
+
+    /** 停止招募后点“确定”，颜色同确定按钮 */
+    private suspend fun clickStopConfirm(
+        auto: ConfigStore.RoiAuto,
+        shouldStop: () -> Boolean
+    ): Boolean {
+        val (x, y) = auto.stopConfirm()
+        if (x <= 0f || y <= 0f) return false
+        val start = System.currentTimeMillis()
+        while (!shouldStop() && System.currentTimeMillis() - start < 6000) {
+            if (stopConfirmColorHere(auto)) {
+                ClickAccessibilityService.instance?.tap(x, y)
+                return true
+            }
+            delay(150)
+        }
+        return false
+    }
+
+    /** 点完停止后的确定，等对应榜单真正变成空榜单 */
+    private suspend fun waitRankEmpty(
+        rank: Pair<Float, Float>,
+        auto: ConfigStore.RoiAuto,
+        index: Int,
+        shouldStop: () -> Boolean,
+        timeoutMs: Long = 8000
+    ): Boolean {
+        val checkRect = Rect(
+            rank.first.toInt() - 50, rank.second.toInt() - 50,
+            rank.first.toInt() + 50, rank.second.toInt() + 50
+        )
+        val start = System.currentTimeMillis()
+        while (!shouldStop() && System.currentTimeMillis() - start < timeoutMs) {
+            if (!stopColorHere(auto, index)) {
+                val completed = StateDetector.hasColorInRect(checkRect, 0xFF2EBAF8.toInt(), 60, 0.1f)
+                val recruited = StateDetector.hasColorInRect(checkRect, ConfigStore.COLOR_URGENT, 40, 0.1f)
+                if (!completed && !recruited) return true
+            }
+            delay(150)
+        }
+        return false
+    }
+
+    private suspend fun enterRank(
+        rank: Pair<Float, Float>,
+        startRect: Rect,
+        shouldStop: () -> Boolean
+    ): Boolean {
+        ClickAccessibilityService.instance?.tap(rank.first, rank.second)
+        val start = System.currentTimeMillis()
+        while (!shouldStop() && System.currentTimeMillis() - start < 10000) {
+            if (StateDetector.hasColorInRect(startRect, 0xFFA1C2FF.toInt(), 60, 0.05f)) {
+                return true
+            }
+            delay(150)
+        }
+        return false
+    }
+
     private suspend fun runInnerLoop(
         roiSet: ConfigStore.RoiSet,
         onProgress: (String) -> Unit,
         shouldStop: () -> Boolean,
-        onLeaderFound: (Report2.Success) -> Unit
-    ): Boolean {
-        val full = roiSet.full ?: return false
-        val clicker = ClickAccessibilityService.instance ?: return false
+        onLeaderFound: (Report2.Success) -> Unit,
+        star2Fast: Boolean
+    ): InnerOutcome {
+        val full = roiSet.full ?: return InnerOutcome.NO_MATCH
+        val auto = roiSet.auto ?: return InnerOutcome.NO_MATCH
+        val clicker = ClickAccessibilityService.instance ?: return InnerOutcome.NO_MATCH
         val BLUE = 0xFF2EBAF8.toInt()
 
         var ocrReport: Report2.Success? = null
         var ocrRetryCount = 0
-        var timeClicked = false
 
         // 1. 获取 OCR 结果（最多重试 3 次）
         while (!shouldStop() && ocrRetryCount < 3) {
@@ -273,7 +490,7 @@ object AutoRunner {
             }
         }
 
-        val report = ocrReport ?: return false
+        val report = ocrReport ?: return InnerOutcome.NO_MATCH
         val advice = report.advice
 
         if (advice is Advice.HasLeader) {
@@ -282,76 +499,75 @@ object AutoRunner {
         }
         if (advice is Advice.NoMatch) {
             onProgress("无匹配组合")
-            return false
+            return InnerOutcome.NO_MATCH
         }
 
-        val best = (advice as Advice.NoLeader).allCombos.firstOrNull() ?: return false
+        val best = (advice as Advice.NoLeader).allCombos.firstOrNull()
+            ?: return InnerOutcome.NO_MATCH
         val tagsToPick = best.tags
         val pixelRects = full.toPixelRects()
+        val guaranteed2 = best.heroes.isNotEmpty() && best.heroes.all { it.level == 2 }
+        val fastPath = star2Fast && !guaranteed2
 
-        for (tag in tagsToPick) {
-            val posIndex = report.tags.indexOf(tag)
-            if (posIndex in 0..4) {
-                val r = report.tagRects[tag] ?: continue
-                clicker.tap(r.left.toFloat(), r.top.toFloat())
-                delay(SettingsStore.delayTag.toLong())
-            }
-        }
-
-        if (!timeClicked) {
-            onProgress("点时间")
-            delay(50)
-            val (tx, ty) = full.timePoint()
-            clicker.tap(tx, ty)
-            timeClicked = true
-        }
-        // 3. 补点循环
-        while (!shouldStop()) {
-            delay(50)
-            // 查色：连查 3 次
-            var allBlue = true
-            val notBlueTags = mutableListOf<String>()
-
+        if (!fastPath) {
             for (tag in tagsToPick) {
                 val posIndex = report.tags.indexOf(tag)
                 if (posIndex in 0..4) {
-                    val r = pixelRects[posIndex]
-                    var isThisTagBlue = false
-
-                    for (check in 0..2) {
-                        if (StateDetector.hasColorInRect(r, BLUE, 60, 0.1f)) {
-                            isThisTagBlue = true
-                            break
-                        }
-                        delay(100)
-                    }
-
-                    if (!isThisTagBlue) {
-                        allBlue = false
-                        notBlueTags.add(tag)
-                    }
-                }
-            }
-
-            if (allBlue) {
-                break // 全点了，去点招募
-            } else {
-                // 没全点，补点词条
-                for (tag in notBlueTags) {
                     val r = report.tagRects[tag] ?: continue
                     clicker.tap(r.left.toFloat(), r.top.toFloat())
                     delay(SettingsStore.delayTag.toLong())
                 }
             }
+
+            onProgress("点时间")
+            delay(50)
+            val (tx, ty) = full.timePoint()
+            clicker.tap(tx, ty)
+
+            while (!shouldStop()) {
+                var allSelected = true
+
+                for (tag in tagsToPick) {
+                    val posIndex = report.tags.indexOf(tag)
+                    if (posIndex !in 0..4) continue
+                    val r = pixelRects[posIndex]
+
+                    // 每轮采样 4 次，任意一帧是蓝色就认为已选中
+                    var isThisTagBlue = false
+                    repeat(4) {
+                        if (StateDetector.hasColorInRect(r, BLUE, 60, 0.1f)) {
+                            isThisTagBlue = true
+                        } else if (!isThisTagBlue) {
+                            delay(120L)
+                        }
+                    }
+
+                    if (!isThisTagBlue) {
+                        allSelected = false
+                        val rr = report.tagRects[tag] ?: continue
+                        clicker.tap(rr.left.toFloat(), rr.top.toFloat())
+                        delay(150L)
+                    }
+                }
+
+                if (allSelected) break
+            }
+        } else {
+            onProgress("非必出2星，不点词条、跳过时间")
         }
 
-        if (shouldStop()) return false
+        if (shouldStop()) return InnerOutcome.NO_MATCH
         // 4. 点开始招募
         onProgress("点开始招募")
         val (sx, sy) = full.startPoint()
         delay(SettingsStore.delayStart.toLong())
         clicker.tap(sx, sy)
 
-        return true
+        if (fastPath) {
+            // 先回到外层榜单，再由外层点击当前榜单的停止招募并重新进入
+            return InnerOutcome.FAST_RECRUITED
+        }
+
+        return InnerOutcome.NORMAL
     }
 }

@@ -35,7 +35,7 @@ fun HomeScreen(
     ) {
         Text("全境征才助手", fontSize = 26.sp)
         Spacer(Modifier.height(8.dp))
-        Text("v2.3", fontSize = 14.sp, color = MaterialTheme.colorScheme.outline)
+        Text("v2.4", fontSize = 14.sp, color = MaterialTheme.colorScheme.outline)
         Spacer(Modifier.height(32.dp))
 
         // 状态
@@ -67,7 +67,7 @@ fun HomeScreen(
                     "1. 先确保 5 个权限/状态都是 ✅\n" +
                     "2. 默认校准可能不适配需重新校准\n" +
                     "3. 悬浮球：短按运行/长按小菜单/拖到底部中央关闭\n" +
-                    "4. 在下不是学编程的，免费的大肥鱼做的，可能有bug，有问题进群：933396955,密码:QAQ",
+                    "4. 在下不是学编程的,大肥鱼做的.可能有bug,有问题进群：933396955,密码:QAQ",
             fontSize = 12.sp,
             color = MaterialTheme.colorScheme.outline
         )

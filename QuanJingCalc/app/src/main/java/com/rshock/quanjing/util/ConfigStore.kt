@@ -41,7 +41,14 @@ object ConfigStore {
         val rank1X: Float, val rank1Y: Float, val rank2X: Float, val rank2Y: Float,
         val rank3X: Float, val rank3Y: Float, val rank4X: Float, val rank4Y: Float,
         val confirmX: Float, val confirmY: Float, val recruitX: Float, val recruitY: Float,
-        val skipX: Float, val skipY: Float, val closeX: Float, val closeY: Float
+        val skipX: Float, val skipY: Float, val closeX: Float, val closeY: Float,
+        // 2星快速模式：4 个“停止招募”点位（1、2 手动，3、4 自动生成）
+        val stop1X: Float = 0f, val stop1Y: Float = 0f,
+        val stop2X: Float = 0f, val stop2Y: Float = 0f,
+        val stop3X: Float = 0f, val stop3Y: Float = 0f,
+        val stop4X: Float = 0f, val stop4Y: Float = 0f,
+        // 停止招募后出现的“确定”（颜色同确定按钮）
+        val stopConfirmX: Float = 0f, val stopConfirmY: Float = 0f
     ) {
         fun rank1() = rank1X to rank1Y
         fun rank2() = rank2X to rank2Y
@@ -51,6 +58,24 @@ object ConfigStore {
         fun recruit() = recruitX to recruitY
         fun skip() = skipX to skipY
         fun close() = closeX to closeY
+        fun stopPoints(): List<Pair<Float, Float>> = listOf(
+            stop1X to stop1Y, stop2X to stop2Y, stop3X to stop3Y, stop4X to stop4Y
+        ).filter { it.first > 0f && it.second > 0f }
+
+        fun stopPoint(index: Int): Pair<Float, Float>? = when (index) {
+            0 -> stop1X to stop1Y
+            1 -> stop2X to stop2Y
+            2 -> stop3X to stop3Y
+            3 -> stop4X to stop4Y
+            else -> null
+        }
+
+        fun stopConfirm(): Pair<Float, Float> = stopConfirmX to stopConfirmY
+        val hasStopPoints: Boolean
+            get() = stop1X > 0f && stop1Y > 0f && stop2X > 0f && stop2Y > 0f &&
+                    stop3X > 0f && stop3Y > 0f && stop4X > 0f && stop4Y > 0f
+        val hasStar2Points: Boolean
+            get() = hasStopPoints && stopConfirmX > 0f && stopConfirmY > 0f
     }
 
     data class RoiSet(val full: RoiFull?, val auto: RoiAuto?) {
@@ -64,6 +89,7 @@ object ConfigStore {
     const val COLOR_RECRUIT_OFF = 0xFF436BA4.toInt()
     const val COLOR_SKIP = 0xFFFFFFFF.toInt()
     const val COLOR_CLOSE = 0xFFACCDFE.toInt()
+    const val COLOR_STOP_RECRUIT = 0xFF494870.toInt()
 
     data class ColorPoint(val x: Float, val y: Float, val color: Int, val notColor: Int? = null)
 
@@ -88,8 +114,11 @@ object ConfigStore {
         181.12f, 343.11f, 567.0f, 1041.77f,
         192.93f, 498.66f, 360.0f, 498.66f, 525.93f, 498.66f, 192.93f, 559.11f, 360.0f, 559.11f
     ), RoiAuto(
-        411.18f, 309.33f, 405.0f, 524.44f, 411.18f, 739.55f, 411.18f, 954.66f,
-        550.12f, 782.22f, 428.06f, 1045.33f, 573.75f, 74.66f, 424.12f, 1201.77f
+        415.7924f, 311.6855f, 416.6437f, 523.64026f, 415.7924f, 735.59503f, 415.7924f, 947.5498f,
+        559.10583f, 782.931f, 428.06f, 1045.33f, 576.2672f, 78.08222f, 427.94504f, 1201.148f,
+        189.21283f, 319.02444f, 189.70314f, 532.44446f,
+        189.21283f, 745.8645f, 189.21283f, 959.2845f,
+        556.85626f, 719.47656f
     ))
 
     // P2:(1080x2160)
@@ -99,7 +128,10 @@ object ConfigStore {
         259.5f, 841.0f, 539.5f, 841.0f, 819.0f, 841.0f, 259.5f, 941.0f, 539.5f, 941.0f
     ), RoiAuto(
         623.0f, 524.0f, 621.0f, 882.0f, 623.0f, 1240.0f, 623.0f, 1598.0f,
-        871.0f, 1308.0f, 659.0f, 1758.0f, 905.0f, 128.0f, 639.0f, 2016.0f
+        881.80005f, 1318.8998f, 659.0f, 1758.0f, 908.3999f, 130.05f, 653.05005f, 2021.9999f,
+        250.52f, 538.34f, 250.17f, 896.36f,
+        250.52f, 1254.3799f, 250.52f, 1612.3999f,
+        881.56f, 1219.11f
     ))
 
     // P3:(1080x2340)
@@ -108,8 +140,11 @@ object ConfigStore {
         216.92f, 632.67f, 912.0f, 1898.0f,
         237.0f, 907.83f, 540.0f, 907.83f, 841.38f, 907.83f, 237.0f, 1019.42f, 540.0f, 1019.42f
     ), RoiAuto(
-        623.0f, 563.33f, 621.0f, 951.17f, 623.0f, 1339.0f, 623.0f, 1726.83f,
-        871.0f, 1438.67f, 659.0f, 1911.0f, 905.0f, 143.0f, 639.0f, 2199.17f
+        649.5615f, 570.04663f, 648.49615f, 956.0991f, 649.5615f, 1342.1516f, 649.5615f, 1728.2041f,
+        914.1538f, 1435.0406f, 664.39996f, 1911.4332f, 941.4154f, 142.24164f, 668.6151f, 2194.725f,
+        227.86267f, 586.16327f, 227.56613f, 972.8175f,
+        227.86267f, 1359.4717f, 227.86267f, 1746.126f,
+        914.8167f, 1321.4897f
     ))
 
     // P4:(1220x2712)
@@ -119,7 +154,10 @@ object ConfigStore {
         269.67f, 1068.00f, 607.84f, 1068.00f, 946.57f, 1068.00f, 269.67f, 1193.23f, 607.84f, 1193.23f
     ), RoiAuto(
         717.09f, 685.61f, 716.34f, 1121.85f, 717.09f, 1558.09f, 717.09f, 1994.33f,
-        1015.20f, 1645.34f, 757.46f, 2192.70f, 1067.82f, 186.50f, 760.71f, 2507.19f
+        1015.20f, 1645.34f, 757.46f, 2192.70f, 1067.82f, 186.50f, 760.71f, 2507.19f,
+        277.78616f, 702.1841f, 274.14963f, 1139.574f,
+        277.78616f, 1576.9639f, 277.78616f, 2014.3538f,
+        1018.7474f, 1509.7651f
     ))
 
     // P5:(1440x3200)
@@ -128,8 +166,11 @@ object ConfigStore {
         296.1f, 880.0f, 1214.1f, 2584.44f,
         313.42f, 1254.44f, 711.89f, 1254.44f, 1118.47f, 1254.44f, 313.42f, 1403.33f, 711.89f, 1403.33f
     ), RoiAuto(
-        830.84f, 886.28f, 863.07f, 1368.81f, 830.84f, 1851.32f, 830.84f, 2333.86f,
-        1128.37f, 1956.07f, 907.41f, 2643.65f, 1182.84f, 266.88f, 841.19f, 2927.43f
+        864.85364f, 800.0601f, 867.1845f, 1316.9518f, 864.85364f, 1833.8435f, 864.85364f, 2350.735f,
+        1215.8273f, 1952.5752f, 903.24756f, 2593.168f, 1254.0975f, 230.36958f, 897.0802f, 2964.0935f,
+        301.22626f, 819.91846f, 302.78748f, 1334.7694f,
+        301.22626f, 1849.6204f, 301.22626f, 2364.4712f,
+        1218.2139f, 1804.8088f
     ))
 
     private fun interpolate(w: Float, h: Float): Pair<RoiFull, RoiAuto> {
@@ -184,7 +225,13 @@ object ConfigStore {
             lerpX(pA.auto.confirmX, pB.auto.confirmX), lerpY(pA.auto.confirmY, pB.auto.confirmY),
             lerpX(pA.auto.recruitX, pB.auto.recruitX), lerpY(pA.auto.recruitY, pB.auto.recruitY),
             lerpX(pA.auto.skipX, pB.auto.skipX), lerpY(pA.auto.skipY, pB.auto.skipY),
-            lerpX(pA.auto.closeX, pB.auto.closeX), lerpY(pA.auto.closeY, pB.auto.closeY)
+            lerpX(pA.auto.closeX, pB.auto.closeX), lerpY(pA.auto.closeY, pB.auto.closeY),
+            lerpX(pA.auto.stop1X, pB.auto.stop1X), lerpY(pA.auto.stop1Y, pB.auto.stop1Y),
+            lerpX(pA.auto.stop2X, pB.auto.stop2X), lerpY(pA.auto.stop2Y, pB.auto.stop2Y),
+            lerpX(pA.auto.stop3X, pB.auto.stop3X), lerpY(pA.auto.stop3Y, pB.auto.stop3Y),
+            lerpX(pA.auto.stop4X, pB.auto.stop4X), lerpY(pA.auto.stop4Y, pB.auto.stop4Y),
+            lerpX(pA.auto.stopConfirmX, pB.auto.stopConfirmX),
+            lerpY(pA.auto.stopConfirmY, pB.auto.stopConfirmY)
         )
         return full to auto
     }
@@ -226,7 +273,10 @@ object ConfigStore {
     fun saveAuto(
         ctx: Context,
         r1x: Float, r1y: Float, r2x: Float, r2y: Float, r3x: Float, r3y: Float, r4x: Float, r4y: Float,
-        cx: Float, cy: Float, rx: Float, ry: Float, skx: Float, sky: Float, clx: Float, cly: Float
+        cx: Float, cy: Float, rx: Float, ry: Float, skx: Float, sky: Float, clx: Float, cly: Float,
+        st1x: Float, st1y: Float, st2x: Float, st2y: Float,
+        st3x: Float, st3y: Float, st4x: Float, st4y: Float,
+        stcx: Float, stcy: Float
     ) = runBlocking {
         val c = safeCtx(ctx)
         c.qjDataStore.edit { p ->
@@ -238,6 +288,11 @@ object ConfigStore {
             p[floatPreferencesKey("arx")] = rx; p[floatPreferencesKey("ary")] = ry
             p[floatPreferencesKey("asx")] = skx; p[floatPreferencesKey("asy")] = sky
             p[floatPreferencesKey("aclx")] = clx; p[floatPreferencesKey("acly")] = cly
+            p[floatPreferencesKey("ast1x")] = st1x; p[floatPreferencesKey("ast1y")] = st1y
+            p[floatPreferencesKey("ast2x")] = st2x; p[floatPreferencesKey("ast2y")] = st2y
+            p[floatPreferencesKey("ast3x")] = st3x; p[floatPreferencesKey("ast3y")] = st3y
+            p[floatPreferencesKey("ast4x")] = st4x; p[floatPreferencesKey("ast4y")] = st4y
+            p[floatPreferencesKey("astcx")] = stcx; p[floatPreferencesKey("astcy")] = stcy
         }
     }
 
@@ -276,7 +331,13 @@ object ConfigStore {
             p[floatPreferencesKey("acx")] ?: defAuto.confirmX, p[floatPreferencesKey("acy")] ?: defAuto.confirmY,
             p[floatPreferencesKey("arx")] ?: defAuto.recruitX, p[floatPreferencesKey("ary")] ?: defAuto.recruitY,
             p[floatPreferencesKey("asx")] ?: defAuto.skipX, p[floatPreferencesKey("asy")] ?: defAuto.skipY,
-            p[floatPreferencesKey("aclx")] ?: defAuto.closeX, p[floatPreferencesKey("acly")] ?: defAuto.closeY
+            p[floatPreferencesKey("aclx")] ?: defAuto.closeX, p[floatPreferencesKey("acly")] ?: defAuto.closeY,
+            p[floatPreferencesKey("ast1x")] ?: defAuto.stop1X, p[floatPreferencesKey("ast1y")] ?: defAuto.stop1Y,
+            p[floatPreferencesKey("ast2x")] ?: defAuto.stop2X, p[floatPreferencesKey("ast2y")] ?: defAuto.stop2Y,
+            p[floatPreferencesKey("ast3x")] ?: defAuto.stop3X, p[floatPreferencesKey("ast3y")] ?: defAuto.stop3Y,
+            p[floatPreferencesKey("ast4x")] ?: defAuto.stop4X, p[floatPreferencesKey("ast4y")] ?: defAuto.stop4Y,
+            p[floatPreferencesKey("astcx")] ?: defAuto.stopConfirmX,
+            p[floatPreferencesKey("astcy")] ?: defAuto.stopConfirmY
         )
 
         RoiSet(full, auto)

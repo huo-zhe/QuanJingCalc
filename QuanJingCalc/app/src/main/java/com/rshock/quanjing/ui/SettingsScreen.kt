@@ -29,7 +29,8 @@ fun SettingsScreen(
     onImportJson: () -> Unit,
     onExportJson: () -> Unit,
     onShowHistory: () -> Unit,
-    onDone: () -> Unit
+    onDone: () -> Unit,
+    onOpenBattle: () -> Unit = {}
 ) {
     val ctx = LocalContext.current
     var mode by remember { mutableStateOf(SettingsStore.mode) }
@@ -40,6 +41,7 @@ fun SettingsScreen(
     var ballShape by remember { mutableStateOf(SettingsStore.ballShape) }
     var delayTag by remember { mutableStateOf(SettingsStore.delayTag) }
     var delayStart by remember { mutableStateOf(SettingsStore.delayStart) }
+    var star2Fast by remember { mutableStateOf(SettingsStore.star2FastMode) }
 
     val cfg = remember { ConfigStore.load(ctx) }
 
@@ -50,6 +52,13 @@ fun SettingsScreen(
                 .verticalScroll(rememberScrollState())
         ) {
             Spacer(Modifier.height(60.dp)) // 给顶部固定栏留空间
+
+            SettingsTabs(
+                current = "recruit",
+                onRecruit = {},
+                onBattle = onOpenBattle
+            )
+            Spacer(Modifier.height(8.dp))
 
         // ============ 1. 基础与校准 ============
         ExpandableSection("运行与校准", defaultExpanded = true) {
@@ -65,6 +74,11 @@ fun SettingsScreen(
             // 校准
             Text(if (cfg.isFullComplete) "✅ 已校准（招募条件）" else "❌ 未校准（招募条件）", fontSize = 14.sp)
             Text(if (cfg.isAutoComplete) "✅ 已校准（自动点位）" else "❌ 未校准（自动点位）", fontSize = 14.sp)
+            Text(
+                if (cfg.auto?.hasStar2Points == true) "✅ 已校准（停止招募五点）"
+                else "❌ 未校准（停止招募五点：4停止+1确定）",
+                fontSize = 14.sp
+            )
             Spacer(Modifier.height(8.dp))
             Spacer(Modifier.height(8.dp))
             Row {
@@ -84,6 +98,28 @@ fun SettingsScreen(
                 Spacer(Modifier.width(16.dp))
                 RadioButton(selected = mode == "panel", onClick = { mode = "panel"; SettingsStore.mode = "panel" })
                 Text("结果面板模式", fontSize = 14.sp)
+            }
+
+            Spacer(Modifier.height(8.dp))
+            Text("全自动玩法", fontSize = 16.sp)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                RadioButton(selected = !star2Fast, onClick = {
+                    star2Fast = false
+                    SettingsStore.star2FastMode = false
+                })
+                Text("普通全自动", fontSize = 14.sp)
+                Spacer(Modifier.width(16.dp))
+                RadioButton(selected = star2Fast, onClick = {
+                    star2Fast = true
+                    SettingsStore.star2FastMode = true
+                })
+                Text("非2星不紧急招募", fontSize = 14.sp)
+            }
+            if (star2Fast) {
+                Text(
+                    "非必出2星组合招募后会停止招募再重新招募",
+                    fontSize = 11.sp, color = MaterialTheme.colorScheme.outline
+                )
             }
 
             // OCR 放大

@@ -111,6 +111,7 @@ class ScreenCaptureService : Service() {
         projection = null
     }
 
+    @Synchronized
     fun capture(): Bitmap? {
         val reader = imageReader ?: return null
 

@@ -125,7 +125,7 @@ object OcrPreview {
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
                     or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
             PixelFormat.TRANSLUCENT
-        ).apply { gravity = Gravity.TOP or Gravity.START }
+        ).apply { gravity = Gravity.TOP or Gravity.START }.ignoreSafeArea()
 
         try { wm.addView(root, lp) } catch (_: Exception) {}
     }
@@ -174,7 +174,7 @@ object OcrPreview {
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
                     or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
             PixelFormat.TRANSLUCENT
-        ).apply { gravity = Gravity.TOP or Gravity.START }
+        ).apply { gravity = Gravity.TOP or Gravity.START }.ignoreSafeArea()
 
         try { wm.addView(root, lp) } catch (_: Exception) {}
     }
