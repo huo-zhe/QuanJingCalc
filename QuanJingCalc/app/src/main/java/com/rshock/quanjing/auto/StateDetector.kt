@@ -127,7 +127,8 @@ object StateDetector {
         threshold: Int = 50,
         ratio: Float = 0.1f
     ): Boolean {
-        val bmp = ScreenCaptureService.instance?.capture() ?: return false
+        // 用 peekFrame：画面静止时回退到上一帧，且共享帧不能 recycle
+        val bmp = ScreenCaptureService.instance?.peekFrame() ?: return false
         return try {
             var matchCount = 0
             var totalCount = 0
@@ -146,9 +147,11 @@ object StateDetector {
                 }
             }
             totalCount > 0 && (matchCount.toFloat() / totalCount) >= ratio
-        } finally {
-            bmp.recycle()
+        } catch (e: Exception) {
+            android.util.Log.e("QJ_State", "hasColorInRect 失败", e)
+            false
         }
+        // 共享帧不 recycle
     }
 
 }

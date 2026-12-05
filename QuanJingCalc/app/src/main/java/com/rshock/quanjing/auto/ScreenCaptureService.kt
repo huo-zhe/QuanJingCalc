@@ -38,6 +38,10 @@ class ScreenCaptureService : Service() {
     private var height = 0
     private var density = 0
 
+    /** 最近一帧（内部共享，调用方不得 recycle），用于画面静止时回退 */
+    @Volatile
+    private var lastFrame: Bitmap? = null
+
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onCreate() {
@@ -109,10 +113,11 @@ class ScreenCaptureService : Service() {
         imageReader = null
         try { projection?.stop() } catch (_: Exception) {}
         projection = null
+        lastFrame = null
     }
 
-    @Synchronized
-    fun capture(): Bitmap? {
+    /** 取一帧新图并转成 Bitmap（可能返回 null：画面静止时 VirtualDisplay 不再产帧） */
+    private fun acquireLatestBitmap(): Bitmap? {
         val reader = imageReader ?: return null
 
         var image: android.media.Image? = null
@@ -152,6 +157,23 @@ class ScreenCaptureService : Service() {
         } finally {
             try { image.close() } catch (_: Exception) {}
         }
+    }
+
+    @Synchronized
+    fun capture(): Bitmap? = acquireLatestBitmap()
+
+    /**
+     * 取最近一帧，供状态检测使用。
+     * 与 capture() 的区别：
+     * 1. 画面静止（VirtualDisplay 不再产帧）时回退到上一帧，避免把“取不到帧”误判成“颜色不存在”；
+     * 2. 返回的是内部共享位图，调用方不得 recycle。
+     */
+    @Synchronized
+    fun peekFrame(): Bitmap? {
+        val bmp = acquireLatestBitmap() ?: return lastFrame
+        // 旧帧不 recycle：可能正被其它线程读取，交给 GC 回收
+        lastFrame = bmp
+        return bmp
     }
     override fun onDestroy() {
         releaseProjection()

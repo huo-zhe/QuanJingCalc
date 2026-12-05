@@ -179,6 +179,18 @@ class FloatWindow private constructor(private val ctx: Context) {
     // ==================== 战斗启动 ====================
 
     private fun startBattleFromBall(fromBeginning: Boolean) {
+        val bg = BattleStore.load(ctx)
+        if (bg.cardPoints.size < 5 || bg.turnPoint == null) {
+            // 未校准：先进入战斗校准，保存后自动继续启动代打
+            android.util.Log.d("QJ_Battle", "未校准，先打开战斗校准")
+            com.rshock.quanjing.ui.BattleCalibrationScreen.show(ctx) {
+                mainHandler.postDelayed({
+                    startBattleFromBall(fromBeginning)
+                }, 300L)
+            }
+            return
+        }
+
         val ok = BattleRunner.start(
             ctx,
             fromBeginning,

@@ -421,7 +421,13 @@ object AutoRunner {
         return false
     }
 
-    /** 点完停止后的确定，等对应榜单真正变成空榜单 */
+    /**
+     * 点完停止后的确定，等对应榜单真正变成空榜单。
+     * 判定“已变空”必须连续多帧都满足：
+     * 停止招募按钮消失 + 榜单既不是完成蓝条也不是紧急招募黑条。
+     * 单帧判定在真机上会被界面切换的过渡帧骗到（模拟器帧率稳定所以看不出来），
+     * 另外画面静止时截屏可能取不到新帧，交由 peekFrame 回退上一帧，避免误判为空。
+     */
     private suspend fun waitRankEmpty(
         rank: Pair<Float, Float>,
         auto: ConfigStore.RoiAuto,
@@ -434,14 +440,27 @@ object AutoRunner {
             rank.first.toInt() + 50, rank.second.toInt() + 50
         )
         val start = System.currentTimeMillis()
+        var emptyStreak = 0
+        val needStreak = 3
         while (!shouldStop() && System.currentTimeMillis() - start < timeoutMs) {
             if (!stopColorHere(auto, index)) {
                 val completed = StateDetector.hasColorInRect(checkRect, 0xFF2EBAF8.toInt(), 60, 0.1f)
                 val recruited = StateDetector.hasColorInRect(checkRect, ConfigStore.COLOR_URGENT, 40, 0.1f)
-                if (!completed && !recruited) return true
+                if (!completed && !recruited) {
+                    emptyStreak++
+                    if (emptyStreak >= needStreak) {
+                        android.util.Log.d("QJ_State", "第${index + 1}个榜单已变空（连续${emptyStreak}帧）")
+                        return true
+                    }
+                } else {
+                    emptyStreak = 0
+                }
+            } else {
+                emptyStreak = 0
             }
             delay(150)
         }
+        android.util.Log.w("QJ_State", "等待第${index + 1}个榜单变空超时（emptyStreak=$emptyStreak）")
         return false
     }
 
